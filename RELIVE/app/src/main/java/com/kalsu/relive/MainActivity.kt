@@ -197,10 +197,25 @@ private fun HomeScreen(modifier: Modifier, onTalk: () -> Unit, onGallery: () -> 
     }
 }
 
-private fun localReply(message: String, memories: List<String>, languageTag: String): String {
+private fun isMemoryRecallRequest(message: String): Boolean {
+    val normalized = message.lowercase()
+    return listOf("que sais-tu de moi", "que sais tu de moi", "que te rappelles-tu", "que te rappelles tu",
+        "qu'est-ce que tu sais", "sa ou sonje", "kisa ou sonje").any { normalized.contains(it) }
+}
+
+private fun localReply(
+    message: String,
+    memories: List<String>,
+    languageTag: String,
+    memoryStorageCorrupted: Boolean = false
+): String {
     val normalized = message.lowercase()
     val creole = languageTag == "ht-HT"
-    if (listOf("que sais-tu de moi", "que sais tu de moi", "que te rappelles-tu", "que te rappelles tu", "qu'est-ce que tu sais", "sa ou sonje", "kisa ou sonje").any { normalized.contains(it) }) {
+    if (isMemoryRecallRequest(message)) {
+        if (memoryStorageCorrupted) {
+            return if (creole) "Mwen pa ka verifye souvni mwen yo kounye a paske depo a pa lizib. Mwen pa vle di ou mwen pa gen souvni lè mwen pa ka li yo."
+            else "Je ne peux pas vérifier mes souvenirs pour le moment : le stockage est illisible. Je préfère ne pas prétendre qu'aucun souvenir n'existe."
+        }
         return if (memories.isEmpty()) {
             if (creole) "Mwen poko gen okenn souvni ou te anrejistre. Ou ka ajoute yo nan Profil, nan seksyon Souvenirs à conserver."
             else "Je n'ai pas encore de souvenir enregistré. Tu peux m'en confier dans Profil, rubrique Souvenirs à conserver."
@@ -366,7 +381,7 @@ private fun ChatScreen(modifier: Modifier) {
                             val answer = if (
                                 online.value && preferences.remoteAiEnabled &&
                                 preferences.remoteAccessToken.isNotBlank() &&
-                                !(requestedMemory != null && memoryStore.isCorrupted)
+                                !(memoryStore.isCorrupted && (requestedMemory != null || isMemoryRecallRequest(text)))
                             ) {
                                 AiGateway.reply(text, preferences.languageTag, aiMemories, history, preferences.remoteAccessToken)
                             } else null
@@ -376,7 +391,7 @@ private fun ChatScreen(modifier: Modifier) {
                                     else "Je ne peux pas enregistrer ce souvenir pour le moment : le stockage est illisible. Aucune donnée existante n'a été effacée."
                                 } else if (preferences.languageTag == "ht-HT") "Mwen anrejistre sa nan memwa mwen sou telefòn sa a. M ap sonje l nan pwochen konvèsasyon nou yo."
                                 else "Souvenir enregistré sur cet appareil. Je pourrai le retrouver dans nos prochaines conversations."
-                            } else localReply(text, memories, preferences.languageTag)
+                            } else localReply(text, memories, preferences.languageTag, memoryStore.isCorrupted)
                             val finalReply = answer ?: fallback
                             addMessage("Chama", finalReply)
                             if (preferences.voiceEnabled) speakChama(finalReply)
