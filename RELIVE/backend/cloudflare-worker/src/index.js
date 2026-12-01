@@ -1,3 +1,8 @@
+import { readBoundedBytes, readBoundedJson } from "./body-limits.js";
+
+const MAX_REQUEST_BYTES = 24_000;
+const MAX_SPEECH_BYTES = 8 * 1024 * 1024;
+
 const json = (value, status = 200, headers = {}) =>
   new Response(JSON.stringify(value), {
     status,
@@ -106,12 +111,17 @@ export default {
       return json({ error: "Unauthorized" }, 401, cors);
     }
 
-    const length = Number(request.headers.get("Content-Length") || "0");
-    if (length > 24000) return json({ error: "Request too large" }, 413, cors);
-
-    let body;
-    try { body = await request.json(); }
-    catch (_) { return json({ error: "Invalid JSON" }, 400, cors); }
+    let parsedBody;
+    try {
+      parsedBody = await readBoundedJson(request, MAX_REQUEST_BYTES);
+    } catch (_) {
+      return json({ error: "Invalid JSON" }, 400, cors);
+    }
+    if (parsedBody.tooLarge) return json({ error: "Request too large" }, 413, cors);
+    if (!parsedBody.value || typeof parsedBody.value !== "object" || Array.isArray(parsedBody.value)) {
+      return json({ error: "Invalid JSON" }, 400, cors);
+    }
+    const body = parsedBody.value;
 
     if (isSpeech) {
       const text = typeof body.text === "string" ? body.text.trim() : "";
@@ -145,8 +155,11 @@ export default {
         });
         if (!voiceResponse.ok) return json({ error: "Voice provider unavailable" }, 502, cors);
         const audioLength = Number(voiceResponse.headers.get("Content-Length") || "0");
-        if (audioLength > 8 * 1024 * 1024) return json({ error: "Voice response too large" }, 502, cors);
-        return new Response(voiceResponse.body, {
+        if (Number.isFinite(audioLength) && audioLength > MAX_SPEECH_BYTES) {
+          return json({ error: "Voice response too large" }, 502, cors);
+        }
+        const audioBytes = await readBoundedBytes(voiceResponse.body, MAX_SPEECH_BYTES);
+        return new Response(audioBytes, {
           status: 200,
           headers: {
             ...cors,

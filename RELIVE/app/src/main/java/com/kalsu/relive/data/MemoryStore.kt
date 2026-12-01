@@ -25,32 +25,57 @@ object MemoryCategories {
 
 class MemoryStore(context: Context) {
     private val prefs = SecurePreferences.open(context, "relive_memories")
+    @Volatile private var corruptionDetected = prefs.getBoolean(CORRUPT_KEY, false)
+
+    val isCorrupted: Boolean
+        get() = corruptionDetected || prefs.getBoolean(CORRUPT_KEY, false)
+
+    val hasCorruptBackup: Boolean
+        get() = prefs.contains(CORRUPT_BACKUP_KEY)
 
     @Synchronized
     fun load(): List<ReliveMemory> {
-        val raw = prefs.getString(KEY, null) ?: return emptyList()
-        return try {
-            val array = JSONArray(raw)
-            buildList {
-                for (index in 0 until array.length()) {
-                    val item = array.getJSONObject(index)
-                    add(ReliveMemory(
-                        id = item.optLong("id"),
-                        text = item.optString("text"),
-                        createdAt = item.optLong("createdAt"),
-                        category = MemoryCategories.normalize(item.optString("category", MemoryCategories.GENERAL))
-                    ))
-                }
+        if (isCorrupted) return emptyList()
+        return when (val snapshot = readSnapshot(prefs.getString(KEY, null), ::decode)) {
+            SnapshotRead.Empty -> emptyList()
+            is SnapshotRead.Valid -> snapshot.value
+            is SnapshotRead.Corrupt -> {
+                preserveCorruptSnapshot(snapshot.raw)
+                emptyList()
             }
-        } catch (_: Exception) {
-            emptyList()
         }
+    }
+
+    private fun decode(raw: String): List<ReliveMemory> {
+        val array = JSONArray(raw)
+        return buildList {
+            for (index in 0 until array.length()) {
+                val item = array.getJSONObject(index)
+                add(ReliveMemory(
+                    id = item.optLong("id"),
+                    text = item.optString("text"),
+                    createdAt = item.optLong("createdAt"),
+                    category = MemoryCategories.normalize(item.optString("category", MemoryCategories.GENERAL))
+                ))
+            }
+        }
+    }
+
+    private fun preserveCorruptSnapshot(raw: String) {
+        corruptionDetected = true
+        // The original key is deliberately left untouched. A second encrypted
+        // copy gives a recovery path before the user chooses an explicit reset.
+        prefs.edit()
+            .putString(CORRUPT_BACKUP_KEY, raw)
+            .putBoolean(CORRUPT_KEY, true)
+            .commit()
     }
 
     @Synchronized
     fun add(text: String, category: String = MemoryCategories.GENERAL): ReliveMemory {
         require(text.isNotBlank()) { "Le souvenir ne peut pas être vide." }
         val existing = load()
+        check(!isCorrupted) { CORRUPTION_MESSAGE }
         val now = System.currentTimeMillis()
         val item = ReliveMemory(
             id = maxOf(now, (existing.lastOrNull()?.id ?: 0L) + 1L),
@@ -70,21 +95,33 @@ class MemoryStore(context: Context) {
 
     @Synchronized
     fun delete(id: Long) {
+        val existing = load()
+        check(!isCorrupted) { CORRUPTION_MESSAGE }
         val array = JSONArray()
-        load().filterNot { it.id == id }.forEach { memory ->
+        existing.filterNot { it.id == id }.forEach { memory ->
             array.put(JSONObject().put("id", memory.id).put("text", memory.text)
                 .put("createdAt", memory.createdAt).put("category", memory.category))
         }
         prefs.edit().putString(KEY, array.toString()).apply()
     }
 
+    /** Explicitly clears both the active snapshot and its recovery copy. */
     @Synchronized
-    fun clear() {
-        prefs.edit().remove(KEY).apply()
+    fun clear(): Boolean {
+        val saved = prefs.edit()
+            .remove(KEY)
+            .remove(CORRUPT_BACKUP_KEY)
+            .remove(CORRUPT_KEY)
+            .commit()
+        if (saved) corruptionDetected = false
+        return saved
     }
 
     companion object {
         private const val KEY = "saved_memories"
+        private const val CORRUPT_KEY = "saved_memories_corrupt"
+        private const val CORRUPT_BACKUP_KEY = "saved_memories_corrupt_backup"
         private const val MAX_ITEMS = 500
+        private const val CORRUPTION_MESSAGE = "Le stockage des souvenirs est illisible. Aucune écriture n'a été effectuée."
     }
 }
