@@ -85,14 +85,14 @@ class ChatStore(context: Context) {
 
     /** Explicitly clears both the active snapshot and its recovery copy. */
     @Synchronized
-    fun clear() {
+    fun clear(): Boolean {
         val saved = prefs.edit()
             .remove(KEY_MESSAGES)
             .remove(CORRUPT_BACKUP_KEY)
             .remove(CORRUPT_KEY)
             .commit()
-        check(saved) { "Impossible de réinitialiser l'historique de conversation." }
-        corruptionDetected = false
+        if (saved) corruptionDetected = false
+        return saved
     }
 
     companion object {

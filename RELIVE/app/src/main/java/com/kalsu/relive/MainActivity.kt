@@ -244,6 +244,7 @@ private fun ChatScreen(modifier: Modifier) {
     var draft by remember { mutableStateOf("") }
     var messages by remember { mutableStateOf(store.load()) }
     var chatStorageCorrupted by remember { mutableStateOf(store.isCorrupted) }
+    var chatStorageStatus by remember { mutableStateOf("") }
     var showClearHistoryDialog by remember { mutableStateOf(false) }
     val online = remember { mutableStateOf(NetworkStatus.isOnline(context)) }
     val speechInput = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -277,6 +278,9 @@ private fun ChatScreen(modifier: Modifier) {
             IconButton(enabled = !sending, onClick = { showClearHistoryDialog = true }) {
                 Icon(Icons.Default.DeleteOutline, contentDescription = "Effacer l'historique", tint = Muted)
             }
+        }
+        if (chatStorageStatus.isNotBlank()) {
+            Text(chatStorageStatus, color = Gold, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
         }
         if (chatStorageCorrupted) {
             Surface(
@@ -401,10 +405,14 @@ private fun ChatScreen(modifier: Modifier) {
             },
             confirmButton = {
                 TextButton(onClick = {
-                    store.clear()
-                    messages = emptyList()
-                    chatStorageCorrupted = store.isCorrupted
-                    showClearHistoryDialog = false
+                    if (store.clear()) {
+                        messages = emptyList()
+                        chatStorageCorrupted = store.isCorrupted
+                        chatStorageStatus = ""
+                        showClearHistoryDialog = false
+                    } else {
+                        chatStorageStatus = "Impossible de réinitialiser le stockage. Les données n'ont pas été déclarées supprimées."
+                    }
                 }) { Text("Effacer", color = Gold) }
             },
             dismissButton = {
@@ -700,9 +708,14 @@ private fun ProfileScreen(modifier: Modifier, onThemeChanged: (String, String) -
             text = { Text("Les ${memories.size} souvenirs enregistrés sur cet appareil seront supprimés. Cette action est irréversible.") },
             confirmButton = {
                 TextButton(onClick = {
-                    memoryStore.clear()
-                    memories = emptyList()
-                    showClearMemoriesDialog = false
+                    if (memoryStore.clear()) {
+                        memories = emptyList()
+                        memoryStorageCorrupted = memoryStore.isCorrupted
+                        savedMessage = "Les souvenirs ont été supprimés de cet appareil."
+                        showClearMemoriesDialog = false
+                    } else {
+                        savedMessage = "Impossible de supprimer les souvenirs. Le stockage n'a pas été déclaré réinitialisé."
+                    }
                 }) { Text("Tout effacer", color = Gold) }
             },
             dismissButton = {
@@ -719,13 +732,13 @@ private fun ProfileScreen(modifier: Modifier, onThemeChanged: (String, String) -
             },
             confirmButton = {
                 TextButton(onClick = {
-                    try {
-                        memoryStore.clear()
+                    if (memoryStore.clear()) {
                         memories = emptyList()
                         memoryStorageCorrupted = memoryStore.isCorrupted
+                        savedMessage = "Le stockage des souvenirs a été réinitialisé."
                         showResetCorruptMemoriesDialog = false
-                    } catch (_: IllegalStateException) {
-                        memoryStorageCorrupted = memoryStore.isCorrupted
+                    } else {
+                        savedMessage = "Impossible de réinitialiser le stockage. La copie de récupération n'a pas été déclarée supprimée."
                     }
                 }) { Text("Supprimer et réinitialiser", color = Gold) }
             },

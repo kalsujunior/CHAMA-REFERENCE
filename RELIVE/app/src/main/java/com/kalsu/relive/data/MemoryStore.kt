@@ -107,14 +107,14 @@ class MemoryStore(context: Context) {
 
     /** Explicitly clears both the active snapshot and its recovery copy. */
     @Synchronized
-    fun clear() {
+    fun clear(): Boolean {
         val saved = prefs.edit()
             .remove(KEY)
             .remove(CORRUPT_BACKUP_KEY)
             .remove(CORRUPT_KEY)
             .commit()
-        check(saved) { "Impossible de réinitialiser le stockage des souvenirs." }
-        corruptionDetected = false
+        if (saved) corruptionDetected = false
+        return saved
     }
 
     companion object {
