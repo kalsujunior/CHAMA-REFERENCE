@@ -363,7 +363,11 @@ private fun ChatScreen(modifier: Modifier) {
                             val aiMemories = savedMemories.map { "${it.category}: ${it.text}" }
                             online.value = NetworkStatus.isOnline(context)
                             val history = store.load().dropLast(1).takeLast(20).map { it.author to it.text }
-                            val answer = if (online.value && preferences.remoteAiEnabled && preferences.remoteAccessToken.isNotBlank()) {
+                            val answer = if (
+                                online.value && preferences.remoteAiEnabled &&
+                                preferences.remoteAccessToken.isNotBlank() &&
+                                !(requestedMemory != null && memoryStore.isCorrupted)
+                            ) {
                                 AiGateway.reply(text, preferences.languageTag, aiMemories, history, preferences.remoteAccessToken)
                             } else null
                             val fallback = if (requestedMemory != null) {
