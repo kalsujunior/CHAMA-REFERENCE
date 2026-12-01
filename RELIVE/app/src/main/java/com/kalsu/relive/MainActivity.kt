@@ -243,6 +243,7 @@ private fun ChatScreen(modifier: Modifier) {
     var sending by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf("") }
     var messages by remember { mutableStateOf(store.load()) }
+    var chatStorageCorrupted by remember { mutableStateOf(store.isCorrupted) }
     var showClearHistoryDialog by remember { mutableStateOf(false) }
     val online = remember { mutableStateOf(NetworkStatus.isOnline(context)) }
     val speechInput = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -277,7 +278,26 @@ private fun ChatScreen(modifier: Modifier) {
                 Icon(Icons.Default.DeleteOutline, contentDescription = "Effacer l'historique", tint = Muted)
             }
         }
-        if (messages.isEmpty()) {
+        if (chatStorageCorrupted) {
+            Surface(
+                color = ChamaRose.copy(alpha = 0.18f),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+            ) {
+                Column(Modifier.padding(12.dp)) {
+                    Text("Historique protégé", color = Gold, fontWeight = FontWeight.Bold)
+                    Text(
+                        if (store.hasCorruptBackup) "L'historique est illisible. Une copie de récupération a été conservée dans le stockage chiffré. Aucune nouvelle écriture ne sera effectuée."
+                        else "L'historique est illisible. Le contenu original reste conservé dans le stockage chiffré. Aucune nouvelle écriture ne sera effectuée.",
+                        color = Cream, fontSize = 12.sp
+                    )
+                    TextButton(onClick = { showClearHistoryDialog = true }) {
+                        Text("Réinitialiser l'historique endommagé", color = Gold)
+                    }
+                }
+            }
+        }
+        if (messages.isEmpty() && !chatStorageCorrupted) {
             Text("Votre conversation commencera ici. Les messages seront conservés sur cet appareil.",
                 color = Muted, modifier = Modifier.padding(20.dp))
         }
@@ -321,7 +341,7 @@ private fun ChatScreen(modifier: Modifier) {
             }) { Icon(Icons.Default.Mic, contentDescription = "Dicter un message", tint = Gold) }
             OutlinedTextField(value = draft, onValueChange = { draft = it }, modifier = Modifier.weight(1f),
                 placeholder = { Text("Écris à Chama…") }, singleLine = false, maxLines = 4)
-            IconButton(enabled = !sending, onClick = {
+            IconButton(enabled = !sending && !chatStorageCorrupted, onClick = {
                 val text = draft.trim()
                 if (text.isNotEmpty() && !sending) {
                     addMessage("Toi", text)
@@ -330,10 +350,11 @@ private fun ChatScreen(modifier: Modifier) {
                     scope.launch {
                         try {
                             val requestedMemory = extractExplicitMemory(text)
-                            if (requestedMemory != null && memoryStore.load().none { it.text.equals(requestedMemory, ignoreCase = true) }) {
+                            if (requestedMemory != null && !memoryStore.isCorrupted &&
+                                memoryStore.load().none { it.text.equals(requestedMemory, ignoreCase = true) }) {
                                 memoryStore.add(requestedMemory)
                             }
-                            val savedMemories = memoryStore.load()
+                            val savedMemories = if (memoryStore.isCorrupted) emptyList() else memoryStore.load()
                             val memories = savedMemories.map { it.text }
                             val aiMemories = savedMemories.map { "${it.category}: ${it.text}" }
                             online.value = NetworkStatus.isOnline(context)
@@ -342,7 +363,10 @@ private fun ChatScreen(modifier: Modifier) {
                                 AiGateway.reply(text, preferences.languageTag, aiMemories, history, preferences.remoteAccessToken)
                             } else null
                             val fallback = if (requestedMemory != null) {
-                                if (preferences.languageTag == "ht-HT") "Mwen anrejistre sa nan memwa mwen sou telefòn sa a. M ap sonje l nan pwochen konvèsasyon nou yo."
+                                if (memoryStore.isCorrupted) {
+                                    if (preferences.languageTag == "ht-HT") "Mwen pa ka anrejistre souvni sa a kounye a paske depo souvni yo pa lizib. Pa gen done ki efase."
+                                    else "Je ne peux pas enregistrer ce souvenir pour le moment : le stockage est illisible. Aucune donnée existante n'a été effacée."
+                                } else if (preferences.languageTag == "ht-HT") "Mwen anrejistre sa nan memwa mwen sou telefòn sa a. M ap sonje l nan pwochen konvèsasyon nou yo."
                                 else "Souvenir enregistré sur cet appareil. Je pourrai le retrouver dans nos prochaines conversations."
                             } else localReply(text, memories, preferences.languageTag)
                             val finalReply = answer ?: fallback
@@ -369,11 +393,17 @@ private fun ChatScreen(modifier: Modifier) {
         AlertDialog(
             onDismissRequest = { showClearHistoryDialog = false },
             title = { Text("Effacer la conversation ?") },
-            text = { Text("Tous les messages enregistrés localement sur cet appareil seront supprimés. Cette action est irréversible.") },
+            text = {
+                Text(
+                    if (chatStorageCorrupted) "L'historique illisible et sa copie de récupération seront supprimés du stockage chiffré. Cette action est irréversible."
+                    else "Tous les messages enregistrés localement sur cet appareil seront supprimés. Cette action est irréversible."
+                )
+            },
             confirmButton = {
                 TextButton(onClick = {
                     store.clear()
                     messages = emptyList()
+                    chatStorageCorrupted = store.isCorrupted
                     showClearHistoryDialog = false
                 }) { Text("Effacer", color = Gold) }
             },
@@ -464,7 +494,9 @@ private fun ProfileScreen(modifier: Modifier, onThemeChanged: (String, String) -
     val preferences = remember { PreferenceStore(context) }
     val memoryStore = remember { MemoryStore(context) }
     var memories by remember { mutableStateOf(memoryStore.load()) }
+    var memoryStorageCorrupted by remember { mutableStateOf(memoryStore.isCorrupted) }
     var showClearMemoriesDialog by remember { mutableStateOf(false) }
+    var showResetCorruptMemoriesDialog by remember { mutableStateOf(false) }
     var memoryDraft by remember { mutableStateOf("") }
     var memoryCategory by remember { mutableStateOf(MemoryCategories.GENERAL) }
     var displayName by remember { mutableStateOf(preferences.displayName) }
@@ -574,7 +606,27 @@ private fun ProfileScreen(modifier: Modifier, onThemeChanged: (String, String) -
                 }
             }
         }
+        if (memoryStorageCorrupted) {
+            Surface(
+                color = ChamaRose.copy(alpha = 0.18f),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)
+            ) {
+                Column(Modifier.padding(12.dp)) {
+                    Text("Souvenirs protégés", color = Gold, fontWeight = FontWeight.Bold)
+                    Text(
+                        if (memoryStore.hasCorruptBackup) "Les souvenirs ne peuvent pas être lus. Une copie de récupération a été conservée dans le stockage chiffré. Les ajouts et suppressions sont bloqués pour protéger les données."
+                        else "Les souvenirs ne peuvent pas être lus. Le contenu original reste conservé dans le stockage chiffré. Les ajouts et suppressions sont bloqués pour protéger les données.",
+                        color = Cream, fontSize = 12.sp
+                    )
+                    TextButton(onClick = { showResetCorruptMemoriesDialog = true }) {
+                        Text("Réinitialiser le stockage endommagé", color = Gold)
+                    }
+                }
+            }
+        }
         OutlinedTextField(value = memoryDraft, onValueChange = { memoryDraft = it },
+            enabled = !memoryStorageCorrupted,
             label = { Text("Un détail important à mémoriser") },
             modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp), minLines = 2)
         Row(
@@ -595,18 +647,25 @@ private fun ProfileScreen(modifier: Modifier, onThemeChanged: (String, String) -
                 )
             }
         }
-        Button(onClick = {
+        Button(enabled = !memoryStorageCorrupted, onClick = {
             if (memoryDraft.isNotBlank()) {
-                memoryStore.add(memoryDraft, memoryCategory)
-                memories = memoryStore.load()
-                memoryDraft = ""
-                memoryCategory = MemoryCategories.GENERAL
+                try {
+                    memoryStore.add(memoryDraft, memoryCategory)
+                    memories = memoryStore.load()
+                    memoryDraft = ""
+                    memoryCategory = MemoryCategories.GENERAL
+                } catch (_: IllegalStateException) {
+                    memoryStorageCorrupted = memoryStore.isCorrupted
+                }
             }
         }, modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
             colors = ButtonDefaults.buttonColors(containerColor = Gold)) {
             Text("Enregistrer ce souvenir", color = Ink)
         }
-        if (memories.isEmpty()) {
+        if (memoryStorageCorrupted) {
+            Text("Les souvenirs ne sont pas affichés tant que le stockage n'a pas été récupéré ou réinitialisé.",
+                color = Muted, modifier = Modifier.padding(20.dp))
+        } else if (memories.isEmpty()) {
             Text("Aucun souvenir enregistré.", color = Muted, modifier = Modifier.padding(20.dp))
         } else {
             memories.forEach { memory ->
@@ -617,9 +676,13 @@ private fun ProfileScreen(modifier: Modifier, onThemeChanged: (String, String) -
                         Text(memoryCategoryLabel(memory.category), color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                         Text(memory.text, color = Cream, modifier = Modifier.padding(top = 3.dp))
                     }
-                    IconButton(onClick = {
-                        memoryStore.delete(memory.id)
-                        memories = memoryStore.load()
+                    IconButton(enabled = !memoryStorageCorrupted, onClick = {
+                        try {
+                            memoryStore.delete(memory.id)
+                            memories = memoryStore.load()
+                        } catch (_: IllegalStateException) {
+                            memoryStorageCorrupted = memoryStore.isCorrupted
+                        }
                     }) { Icon(Icons.Default.DeleteOutline, contentDescription = "Supprimer ce souvenir", tint = Muted) }
                 }
             }
@@ -644,6 +707,30 @@ private fun ProfileScreen(modifier: Modifier, onThemeChanged: (String, String) -
             },
             dismissButton = {
                 TextButton(onClick = { showClearMemoriesDialog = false }) { Text("Annuler") }
+            }
+        )
+    }
+    if (showResetCorruptMemoriesDialog) {
+        AlertDialog(
+            onDismissRequest = { showResetCorruptMemoriesDialog = false },
+            title = { Text("Réinitialiser les souvenirs endommagés ?") },
+            text = {
+                Text("Cette opération supprimera les données illisibles et leur copie de récupération. Elle ne tente pas de reconstruire les souvenirs. Ne continue que si tu acceptes de perdre cette copie.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    try {
+                        memoryStore.clear()
+                        memories = emptyList()
+                        memoryStorageCorrupted = memoryStore.isCorrupted
+                        showResetCorruptMemoriesDialog = false
+                    } catch (_: IllegalStateException) {
+                        memoryStorageCorrupted = memoryStore.isCorrupted
+                    }
+                }) { Text("Supprimer et réinitialiser", color = Gold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetCorruptMemoriesDialog = false }) { Text("Annuler") }
             }
         )
     }
